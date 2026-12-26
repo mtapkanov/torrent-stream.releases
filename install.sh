@@ -5,7 +5,8 @@
 #   (на macOS вместо wget -qO- напиши curl -fsSL)
 #
 # Версия по умолчанию последняя, другую можно указать в конце: ... | sh -s -- 1.0.0
-# Папка: /opt/torrentstream для root, иначе ~/torrentstream. Своя - через TORRENTSTREAM_DIR.
+# Папка: /opt/torrentstream для root, иначе ~/torrentstream. Своя - через TORRENTSTREAM_DIR. Docker из snap видит только
+# домашние папки, поэтому с ним это torrentstream-site в домашней папке того, кто вызвал sudo.
 # Образы закрытые: понадобится токен Docker Hub с правом чтения. Он сохранится в .env (DOCKERHUB_TOKEN), поэтому для
 # установки на другую машину достаточно положить этот .env рядом.
 #
@@ -22,10 +23,17 @@ main() {
   version=${version#v}
   case $version in *[!0-9A-Za-z.-]*) fail "Неверная версия: $version" ;; esac
   if [ "$(id -u)" = 0 ]; then dir=/opt/torrentstream; else dir=$HOME/torrentstream; fi
-  dir=${TORRENTSTREAM_DIR:-$dir}
   (: < /dev/tty) 2> /dev/null || fail "Нужен терминал: скрипт задаёт вопросы. По SSH подключись с ключом -t."
 
   if ! command -v docker > /dev/null; then install_docker; fi
+  case $(command -v docker) in
+    /snap/*) if [ "$(id -u)" = 0 ] && [ -z "${TORRENTSTREAM_DIR:-}" ]; then dir=$(snap_dir); fi ;;
+  esac
+  dir=${TORRENTSTREAM_DIR:-$dir}
+  # Чужие файлы не перезаписываем: в папке с .env, но без VERSION, стоит что-то другое, например запуск из исходников.
+  if [ -f "$dir/.env" ] && [ ! -f "$dir/VERSION" ]; then
+    fail "Папка $dir уже занята. Укажи другую: ... | TORRENTSTREAM_DIR=/путь/к/папке sh"
+  fi
   docker info > /dev/null 2>&1 || fail "Docker не запущен или нет прав на него. Запусти Docker или повтори через sudo sh."
   docker compose version > /dev/null 2>&1 || fail "Нет Docker Compose v2: https://docs.docker.com/compose/install/linux/"
   compose=$(docker compose version --short); compose=${compose#v}
@@ -65,6 +73,15 @@ main() {
 }
 
 fail() { echo "$1" >&2; exit 1; }
+
+snap_dir() {
+  home=
+  [ -z "${SUDO_USER:-}" ] || home=$(getent passwd "$SUDO_USER" | cut -d: -f6)
+  case $home in
+    /home/*) echo "$home/torrentstream-site" ;;
+    *) fail "Docker из snap видит только папки в /home. Укажи папку: ... | TORRENTSTREAM_DIR=/home/имя/torrentstream-site sh" ;;
+  esac
+}
 
 saved_token() { [ ! -f "$1" ] || sed -n 's/^DOCKERHUB_TOKEN=//p' "$1" | tail -n 1 | tr -d "'\""; }
 
