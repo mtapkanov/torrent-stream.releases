@@ -2,13 +2,16 @@
 # TorrentStream: установка и обновление сайта на сервере.
 #
 #   wget -qO- https://raw.githubusercontent.com/mtapkanov/torrent-stream.releases/master/install.sh | sh
+#   (на macOS вместо wget -qO- напиши curl -fsSL)
 #
 # Версия по умолчанию последняя, другую можно указать в конце: ... | sh -s -- 1.0.0
 # Папка: /opt/torrentstream для root, иначе ~/torrentstream. Своя - через TORRENTSTREAM_DIR.
-# Образы закрытые: понадобится токен Docker Hub с правом чтения.
+# Образы закрытые: понадобится токен Docker Hub с правом чтения. Он сохранится в .env (DOCKERHUB_TOKEN), поэтому для
+# установки на другую машину достаточно положить этот .env рядом.
 #
 # Если в папке, откуда запущена команда, лежит .env с настройками сайта, скрипт возьмёт их оттуда и спросит только
-# недостающее. Уже установленный сайт сохраняет свой .env.
+# недостающее. Повторный запуск обновляет сайт. Если TorrentStream уже запущен на этой машине из другой папки, скрипт
+# предложит продолжить с его данными.
 set -eu
 
 # Всё в функции: если скачивание оборвётся, половина скрипта не выполнится.
@@ -31,34 +34,60 @@ main() {
     fail "Нужен Docker Compose 2.24 или новее, установлен $compose."
   fi
 
+  from=$(pwd -P)
+  token=
   echo "Скачиваю TorrentStream ($version)..."
   if ! docker pull -q "$image:server-$version" > /dev/null 2>&1; then
-    echo "Вход в Docker Hub как $user: вместо пароля вставь токен с правом чтения."
-    docker login -u "$user" < /dev/tty || fail "Войти не удалось."
+    token=$(saved_token "$dir/.env")
+    [ -n "$token" ] || token=$(saved_token "$from/.env")
+    if [ -z "$token" ] || ! login; then
+      [ -z "$token" ] || echo "Токен из .env больше не подходит."
+      ask_token
+      login || fail "Войти не удалось: проверь токен."
+    fi
     docker pull -q "$image:server-$version" > /dev/null || fail "Версия $version не найдена."
   fi
 
   mkdir -p "$dir"
-  if [ -f .env ] && [ "$(pwd -P)" != "$(cd "$dir" && pwd -P)" ]; then
-    if [ -f "$dir/.env" ]; then
-      echo "Настройки уже есть в $dir/.env, файл .env из этой папки не использую."
-    elif grep -qE '^(TMDB_API_KEY|POSTGRES_PASSWORD)=' .env; then
-      (umask 077; cat .env > "$dir/.env")
-      echo "Беру настройки из $(pwd)/.env"
-    fi
-  fi
   container=$(docker create "$image:server-$version" none)
   docker cp "$container:/server/." "$dir" > /dev/null || { docker rm "$container" > /dev/null; fail "Не удалось записать файлы в $dir."; }
   docker rm "$container" > /dev/null
 
   cd "$dir"
-  ./setup.sh
+  # И при прерванной настройке: ответы к этому моменту уже в .env.
+  trap save_token EXIT
+  trap 'exit 1' INT TERM
+  TORRENTSTREAM_FROM=$from ./setup.sh
+  save_token
   ./deploy.sh "$(cat VERSION)"
   echo "Папка: $dir. Журналы: cd $dir && docker compose logs cinema-api"
   echo "При первом запуске в этом журнале лежит одноразовая ссылка для создания администратора."
 }
 
 fail() { echo "$1" >&2; exit 1; }
+
+saved_token() { [ ! -f "$1" ] || sed -n 's/^DOCKERHUB_TOKEN=//p' "$1" | tail -n 1 | tr -d "'\""; }
+
+ask_token() {
+  echo "Нужен токен Docker Hub аккаунта $user с правом Read-only: Account settings → Personal access tokens."
+  trap 'stty echo < /dev/tty' EXIT
+  trap 'exit 1' INT TERM
+  printf 'Токен (ввод не показывается): ' > /dev/tty
+  stty -echo < /dev/tty
+  IFS= read -r token < /dev/tty || token=
+  stty echo < /dev/tty
+  echo > /dev/tty
+  trap - EXIT INT TERM
+  case $token in "" | *[!0-9A-Za-z_-]*) fail "Это не похоже на токен." ;; esac
+}
+
+login() { printf '%s' "$token" | docker login -u "$user" --password-stdin > /dev/null 2>&1; }
+
+save_token() {
+  if [ -z "$token" ] || [ ! -f .env ] || [ "$(saved_token .env)" = "$token" ]; then return 0; fi
+  settings=$(sed '/^DOCKERHUB_TOKEN=/d' .env)
+  printf "%s\nDOCKERHUB_TOKEN='%s'\n" "$settings" "$token" > .env
+}
 
 install_docker() {
   [ "$(uname -s)" = Linux ] || fail "Сначала установи Docker: https://docs.docker.com/get-docker/"
