@@ -1,8 +1,10 @@
-# TorrentStream
+# TorrentStream Desktop
 
-Торрент-клиент для macOS, Windows и Linux. Здесь только готовые установщики, исходного кода в этом репозитории нет.
+**Десктопная версия TorrentStream** - торрент-клиент, который устанавливается на компьютер с macOS, Windows или Linux.
 
-**[Скачать последнюю версию](https://github.com/mtapkanov/torrent-stream.releases/releases/latest)**
+Здесь только готовые установщики десктопного приложения, исходного кода в этом репозитории нет.
+
+**[Скачать TorrentStream Desktop](https://github.com/mtapkanov/torrent-stream.releases/releases/latest)**
 
 | Система | Файл |
 |---|---|
@@ -18,9 +20,11 @@
 
 ## English
 
-A BitTorrent client for macOS, Windows and Linux. This repository holds the installers only, not the source code.
+**The desktop version of TorrentStream** - a BitTorrent client you install on a macOS, Windows or Linux computer.
 
-**[Download the latest version](https://github.com/mtapkanov/torrent-stream.releases/releases/latest)**
+This repository holds the installers of the desktop app only, not the source code.
+
+**[Download TorrentStream Desktop](https://github.com/mtapkanov/torrent-stream.releases/releases/latest)**
 
 The builds are not signed, so the system warns about an unknown developer on the first launch.
 
