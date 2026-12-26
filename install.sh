@@ -74,6 +74,7 @@ main() {
   TORRENTSTREAM_FROM=$from ./setup.sh
   save_token
   ./deploy.sh "$(cat VERSION)"
+  clean_images "$(cat VERSION)"
   echo "Папка: $dir. Журналы: cd $dir && docker compose logs cinema-api"
   echo "При первом запуске в этом журнале лежит одноразовая ссылка для создания администратора."
 }
@@ -93,6 +94,33 @@ home_dir() {
   [ -n "${SUDO_USER:-}" ] || return 0
   home=$(getent passwd "$SUDO_USER" | cut -d: -f6)
   case $home in /home/*) echo "$home/torrentstream-site" ;; esac
+}
+
+# После успешного запуска: образы прошлых версий сайта и собранные из исходников этой же установкой. Чужие образы,
+# тома и данные не трогаем. Образ, который нужен хоть одному контейнеру, Docker без -f не удалит.
+clean_images() {
+  project=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env | tail -n 1 | tr -d "'\"")
+  count=0
+  for old in $(
+    docker images "$image" --format '{{.Tag}} {{.ID}}' | while read -r tag id; do
+      case $tag in
+        *-"$1" | server-latest) ;;
+        "<none>") echo "$id" ;;
+        *) echo "$image:$tag" ;;
+      esac
+    done
+    if [ -n "$project" ]; then
+      docker images --filter "label=com.docker.compose.project=$project" --format '{{.Repository}}:{{.Tag}}' | grep -v '<none>' || true
+      # Безымянные остаются от пересборок. Новый Docker показывает их только по отдельному запросу.
+      docker images -q --filter dangling=true --filter "label=com.docker.compose.project=$project"
+      for service in cinema-api media-cache torrent-engine transcoder notifications chat web; do
+        docker images "$project-$service" --format '{{.Repository}}:{{.Tag}}' | grep -v '<none>' || true
+      done
+    fi
+  ); do
+    if docker rmi "$old" > /dev/null 2>&1; then count=$((count + 1)); fi
+  done
+  [ "$count" = 0 ] || echo "Удалил старые образы TorrentStream: $count."
 }
 
 saved_token() { [ ! -f "$1" ] || sed -n 's/^DOCKERHUB_TOKEN=//p' "$1" | tail -n 1 | tr -d "'\""; }
